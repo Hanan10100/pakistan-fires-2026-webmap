@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pakistan Active Fires 2026 | Spatiotemporal GIS Dashboard</title>
+    
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Inter', sans-serif; }
+        body { background-color: #0d1017; color: #e2e8f0; overflow: hidden; display: flex; flex-direction: column; height: 100vh; }
+        
+        /* Top Header */
+        header {
+            background: linear-gradient(90deg, #131824 0%, #1a2030 100%);
+            padding: 12px 24px;
+            border-bottom: 1px solid #283245;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            z-index: 1000;
+        }
+        .title-group h1 { font-size: 1.15rem; font-weight: 700; color: #ff9800; letter-spacing: 0.6px; }
+        .title-group p { font-size: 0.78rem; color: #94a3b8; margin-top: 2px; }
+        
+        .header-metrics { display: flex; gap: 12px; align-items: center; }
+        .stats-badge {
+            background: rgba(255, 140, 0, 0.12);
+            padding: 6px 14px;
+            border-radius: 6px;
+            border: 1px solid rgba(255, 152, 0, 0.35);
+            font-size: 0.84rem;
+            font-weight: 600;
+            color: #fde047;
+        }
+
+        /* Main Layout */
+        .main-container { display: flex; flex: 1; position: relative; height: calc(100vh - 130px); }
+        #map { flex: 1; height: 100%; background: #141820; }
+
+        /* Additive Glow Effect on Fire Canvas Layer Only */
+        .fire-canvas-pane canvas {
+            mix-blend-mode: screen;
+            filter: drop-shadow(0 0 4px rgba(255, 115, 0, 0.7));
+        }
+
+        /* Subtle, Cartographic Province Labels */
+        .province-label {
+            background: transparent;
+            border: none;
+            box-shadow: none;
+            color: rgba(203, 213, 225, 0.72);
+            font-size: 9px;
+            font-weight: 500;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+            text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 4px rgba(0, 0, 0, 0.9);
+            pointer-events: none;
+        }
+
+        /* Right Sidebar for Chart & Legend */
+        .sidebar {
+            width: 350px;
+            background: #131824;
+            border-left: 1px solid #283245;
+            padding: 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+            z-index: 999;
+            overflow-y: auto;
+        }
+        .card {
+            background: #19202e;
+            border: 1px solid #2c374d;
+            border-radius: 8px;
+            padding: 14px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+        }
+        .card h3 {
+            font-size: 0.88rem;
+            font-weight: 600;
+            margin-bottom: 12px;
+            color: #f8fafc;
+            border-bottom: 1px solid #2c374d;
+            padding-bottom: 7px;
+            letter-spacing: 0.3px;
+        }
+        
+        /* Glowing Legend */
+        .legend-item { display: flex; align-items: center; gap: 10px; font-size: 0.8rem; margin-bottom: 8px; color: #cbd5e1; }
+        .dot { width: 11px; height: 11px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+
+        /* Bottom Time Controls */
+        .timeline-bar {
+            height: 70px;
+            background: #131824;
+            border-top: 1px solid #283245;
+            padding: 10px 24px;
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            z-index: 1000;
+        }
+        button {
+            background: linear-gradient(135deg, #ff7b00, #ff5500);
+            color: white;
+            border: none;
+            padding: 8px 18px;
+            border-radius: 6px;
+            font-weight: 600;
+            font-size: 0.84rem;
+            cursor: pointer;
+            transition: 0.2s;
+            box-shadow: 0 2px 8px rgba(255, 102, 0, 0.3);
+        }
+        button:hover { filter: brightness(1.1); }
+        button.secondary { background: #242d3f; box-shadow: none; border: 1px solid #36435c; }
+        button.secondary:hover { background: #2f3b52; }
+        
+        .slider-container { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+        input[type="range"] { width: 100%; accent-color: #ff8c00; cursor: pointer; }
+        .date-labels { display: flex; justify-content: space-between; font-size: 0.78rem; color: #94a3b8; }
+        #currentDateDisplay { color: #fde047; font-weight: 700; font-size: 0.9rem; }
+
+        /* Loading Overlay */
+        #loader {
+            position: fixed; inset: 0; background: rgba(13, 16, 23, 0.94);
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            z-index: 9999; font-size: 1.05rem; color: #ff9800; font-weight: 600;
+        }
+    </style>
+</head>
+<body>
+
+<div id="loader">Initializing NASA FIRMS Thermal &amp; Boundary Layers...</div>
+
+<header>
+    <div class="title-group">
+        <h1>PAKISTAN ACTIVE FIRE HOTSPOTS (2026)</h1>
+        <p>Spatiotemporal Analysis of VIIRS Thermal Anomalies &amp; Fire Radiative Power (FRP)</p>
+    </div>
+    <div class="header-metrics">
+        <div class="stats-badge" id="totalFrpBadge">Total FRP: 0 MW</div>
+        <div class="stats-badge" id="activeCount">Detections: 0</div>
+    </div>
+</header>
+
+<div class="main-container">
+    <div id="map"></div>
+    
+    <div class="sidebar">
+        <!-- Statistical Chart Card -->
+        <div class="card">
+            <h3>Sum of FRP (MW) by Province</h3>
+            <canvas id="provinceChart" height="215"></canvas>
+        </div>
+
+        <!-- Legend Card -->
+        <div class="card">
+            <h3>Fire Radiative Power (FRP Intensity)</h3>
+            <div class="legend-item"><span class="dot" style="background:#fff799; box-shadow: 0 0 10px #fff200;"></span> Extreme (&gt; 28 MW)</div>
+            <div class="legend-item"><span class="dot" style="background:#ffaa00; box-shadow: 0 0 8px #ff8c00;"></span> High (14.5 – 28 MW)</div>
+            <div class="legend-item"><span class="dot" style="background:#ff5500; box-shadow: 0 0 6px #ff4500;"></span> Moderate (7.5 – 14.5 MW)</div>
+            <div class="legend-item"><span class="dot" style="background:#ff2200; box-shadow: 0 0 4px #ff2200;"></span> Low (&lt; 7.5 MW)</div>
+            <p style="font-size: 0.72rem; color: #94a3b8; margin-top: 10px; line-height: 1.4;">
+                <b>Boundaries:</b> Pakistan Administrative &amp; Provincial<br>
+                <b>Sensor:</b> NASA VIIRS (375m) | <b>Window:</b> 10-Day Rolling
+            </p>
+        </div>
+    </div>
+</div>
+
+<div class="timeline-bar">
+    <button id="playBtn">&#9654; Play</button>
+    <button id="allBtn" class="secondary">Full Year (2026)</button>
+    <div class="slider-container">
+        <div class="date-labels">
+            <span>Jan 2026</span>
+            <span id="currentDateDisplay">All Dates (2026)</span>
+            <span>Oct 2026</span>
+        </div>
+        <input type="range" id="timeSlider" min="0" max="100" value="100">
+    </div>
+</div>
+
+<!-- Libraries: Leaflet, PapaParse (CSV), Chart.js -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<script>
+    // 1. Initialize Map & Custom Panes so Boundaries stay clean and Fires glow
+    const map = L.map('map', { preferCanvas: true }).setView([30.2, 69.5], 5.3);
+
+    map.createPane('boundaryPane');
+    map.getPane('boundaryPane').style.zIndex = 410;
+
+    map.createPane('firePane');
+    map.getPane('firePane').style.zIndex = 450;
+    map.getPane('firePane').classList.add('fire-canvas-pane');
+
+    // Free Esri Dark Gray Base (No API key required)
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+        attribution: 'Tiles &copy; Esri | Data: NASA FIRMS',
+        maxZoom: 16
+    }).addTo(map);
+
+    // Subtle labels on top
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
+        maxZoom: 16,
+        opacity: 0.45
+    }).addTo(map);
+
+    // Helper: Extract province name flexibly from GeoJSON properties or CSV row
+    function getProvinceName(obj) {
+        const raw = obj.PROVINCE || obj.Province || obj.province || obj.ADM1_EN || obj.NAME_1 || obj.PROV_NAME || obj.Name || obj.name || '';
+        return String(raw).trim();
+    }
+
+    // Helper: Format long administrative names into clean cartographic labels
+    function formatCartoLabel(rawName) {
+        const upper = rawName.toUpperCase().trim();
+        if (upper.includes('KHYBER')) return 'KP';
+        if (upper.includes('AZAD') || upper.includes('KASHMIR')) return 'AJK';
+        if (upper.includes('FEDERAL') || upper.includes('ISLAMABAD')) return 'ICT';
+        if (upper.includes('GILGIT')) return 'GB';
+        return upper; // PUNJAB, SINDH, BALOCHISTAN stay full
+    }
+
+    // 2. Load Provincial Boundaries (boundaries.geojson) & Clean Labels
+    let boundaryLayer;
+    let labelLayer = L.layerGroup().addTo(map);
+
+    fetch('boundaries.geojson')
+        .then(res => res.ok ? res.json() : Promise.reject('No local boundaries.geojson'))
+        .then(geojsonData => {
+            boundaryLayer = L.geoJSON(geojsonData, {
+                pane: 'boundaryPane',
+                style: {
+                    color: '#64748b',
+                    weight: 1.2,
+                    opacity: 0.75,
+                    fillColor: '#38bdf8',
+                    fillOpacity: 0.03
+                },
+                onEachFeature: function(feature, layer) {
+                    const props = feature.properties || {};
+                    const fullProvName = getProvinceName(props);
+                    const shortLabel = formatCartoLabel(fullProvName);
+
+                    layer.on({
+                        mouseover: function(e) {
+                            e.target.setStyle({
+                                color: '#fde047',
+                                weight: 2,
+                                fillOpacity: 0.08
+                            });
+                        },
+                        mouseout: function(e) {
+                            boundaryLayer.resetStyle(e.target);
+                        }
+                    });
+
+                    // Show clean non-overlapping labels (skip tiny ICT at country zoom)
+                    if (shortLabel && shortLabel !== 'ICT') {
+                        const center = layer.getBounds().getCenter();
+                        L.tooltip({
+                            permanent: true,
+                            direction: 'center',
+                            className: 'province-label'
+                        })
+                        .setContent(shortLabel)
+                        .setLatLng(center)
+                        .addTo(labelLayer);
+                    }
+                }
+            }).addTo(map);
+        })
+        .catch(() => {
+            // Clean fallback labels if boundaries.geojson hasn't been exported yet
+            const fallbackLabels = [
+                { name: 'PUNJAB', coords: [30.8, 72.3] },
+                { name: 'SINDH', coords: [26.2, 68.5] },
+                { name: 'KP', coords: [34.4, 71.8] },
+                { name: 'BALOCHISTAN', coords: [28.4, 65.5] },
+                { name: 'AJK', coords: [34.0, 73.8] },
+                { name: 'GB', coords: [35.8, 75.0] }
+            ];
+            fallbackLabels.forEach(item => {
+                L.tooltip({
+                    permanent: true,
+                    direction: 'center',
+                    className: 'province-label'
+                })
+                .setContent(item.name)
+                .setLatLng(item.coords)
+                .addTo(labelLayer);
+            });
+        });
+
+    let fireLayer = L.layerGroup([], { pane: 'firePane' }).addTo(map);
+    let allFires = [];
+    let uniqueDates = [];
+    let isPlaying = false;
+    let playInterval;
+    let provinceChart;
+
+    // 3. Initialize Chart.js Bar Chart
+    const ctx = document.getElementById('provinceChart').getContext('2d');
+    provinceChart = new Chart(ctx, {
+        type: 'bar',
+        data: {
+            labels: ['PUNJAB', 'SINDH', 'KP', 'BALOCHISTAN', 'AJK'],
+            datasets: [{
+                label: 'Total FRP (MW)',
+                data: [0, 0, 0, 0, 0],
+                backgroundColor: ['#ffaa00', '#ff8000', '#ff5500', '#e63900', '#cc2900'],
+                borderRadius: 4
+            }]
+        },
+        options: {
+            indexAxis: 'y',
+            responsive: true,
+            plugins: { legend: { display: false } },
+            scales: {
+                x: { ticks: { color: '#cbd5e1', font: { size: 10 } }, grid: { color: '#283245' } },
+                y: { ticks: { color: '#f8fafc', font: { size: 11, weight: '600' } }, grid: { display: false } }
+            }
+        }
+    });
+
+    // Helper: Graduated Thermal Color Ramp (No dark outlines)
+    function getFireStyle(frp) {
+        if (frp > 28)   return { color: '#fff799', radius: 3.8, glowRadius: 8.5, opacity: 0.95 };
+        if (frp > 14.5) return { color: '#ffaa00', radius: 2.9, glowRadius: 6.0, opacity: 0.85 };
+        if (frp > 7.5)  return { color: '#ff5500', radius: 2.2, glowRadius: 0,   opacity: 0.75 };
+        return                 { color: '#ff2200', radius: 1.7, glowRadius: 0,   opacity: 0.65 };
+    }
+
+    // 4. Load and Parse CSV Data
+    Papa.parse('fires_2026.csv', {
+        download: true,
+        header: true,
+        dynamicTyping: true,
+        skipEmptyLines: true,
+        complete: function(results) {
+            allFires = results.data.filter(r => r.latitude && r.longitude && r.acq_date);
+
+            if (allFires.length === 0) {
+                document.getElementById('loader').innerText = 'No valid rows found in fires_2026.csv.';
+                return;
+            }
+
+            const dateSet = new Set(allFires.map(r => String(r.acq_date).split('T')[0].split(' ')[0]));
+            uniqueDates = Array.from(dateSet).sort();
+
+            const slider = document.getElementById('timeSlider');
+            slider.max = uniqueDates.length - 1;
+            slider.value = uniqueDates.length - 1;
+
+            document.getElementById('loader').style.display = 'none';
+            renderData(null);
+        }
+    });
+
+    // 5. Render Glowing Borderless Points & Update Provincial Stats
+    function renderData(endDateIndex) {
+        fireLayer.clearLayers();
+        
+        let filtered = allFires;
+        if (endDateIndex !== null) {
+            const startIdx = Math.max(0, endDateIndex - 9);
+            const startDate = uniqueDates[startIdx];
+            const endDate = uniqueDates[endDateIndex];
+            
+            document.getElementById('currentDateDisplay').innerText = `${startDate}  →  ${endDate}`;
+            filtered = allFires.filter(r => {
+                const d = String(r.acq_date).split('T')[0].split(' ')[0];
+                return d >= startDate && d <= endDate;
+            });
+        } else {
+            document.getElementById('currentDateDisplay').innerText = `All Dates (${uniqueDates[0]} to ${uniqueDates[uniqueDates.length - 1]})`;
+        }
+
+        let totalFrp = 0;
+        const provTotals = { 'PUNJAB': 0, 'SINDH': 0, 'KHYBER PAKHTUNKHWA': 0, 'BALOCHISTAN': 0, 'AZAD KASHMIR': 0 };
+
+        filtered.forEach(fire => {
+            const frp = parseFloat(fire.frp) || 1;
+            totalFrp += frp;
+            const provRaw = getProvinceName(fire).toUpperCase();
+            
+            for (let key in provTotals) {
+                if (provRaw.includes(key.substring(0, 5))) {
+                    provTotals[key] += frp;
+                }
+            }
+
+            const style = getFireStyle(frp);
+
+            if (style.glowRadius > 0) {
+                L.circleMarker([fire.latitude, fire.longitude], {
+                    pane: 'firePane',
+                    stroke: false,
+                    radius: style.glowRadius,
+                    fillColor: style.color,
+                    fillOpacity: 0.22,
+                    interactive: false
+                }).addTo(fireLayer);
+            }
+
+            L.circleMarker([fire.latitude, fire.longitude], {
+                pane: 'firePane',
+                stroke: false,
+                radius: style.radius,
+                fillColor: style.color,
+                fillOpacity: style.opacity
+            }).bindPopup(`
+                <div style="color:#111; font-size:12px; line-height:1.5;">
+                    <b>Province:</b> ${provRaw || 'N/A'}<br>
+                    <b>Detection Date:</b> ${fire.acq_date}<br>
+                    <b>Fire Radiative Power:</b> ${frp.toFixed(2)} MW
+                </div>
+            `).addTo(fireLayer);
+        });
+
+        document.getElementById('activeCount').innerText = `Detections: ${filtered.length.toLocaleString()}`;
+        document.getElementById('totalFrpBadge').innerText = `Total FRP: ${Math.round(totalFrp).toLocaleString()} MW`;
+
+        provinceChart.data.datasets[0].data = [
+            Math.round(provTotals['PUNJAB']),
+            Math.round(provTotals['SINDH']),
+            Math.round(provTotals['KHYBER PAKHTUNKHWA']),
+            Math.round(provTotals['BALOCHISTAN']),
+            Math.round(provTotals['AZAD KASHMIR'])
+        ];
+        provinceChart.update('none');
+    }
+
+    // 6. Slider & Play Button Controls
+    const slider = document.getElementById('timeSlider');
+    const playBtn = document.getElementById('playBtn');
+    const allBtn = document.getElementById('allBtn');
+
+    slider.addEventListener('input', (e) => {
+        stopPlay();
+        renderData(parseInt(e.target.value));
+    });
+
+    allBtn.addEventListener('click', () => {
+        stopPlay();
+        renderData(null);
+    });
+
+    playBtn.addEventListener('click', () => {
+        if (isPlaying) {
+            stopPlay();
+        } else {
+            isPlaying = true;
+            playBtn.innerText = '⏸ Pause';
+            let idx = parseInt(slider.value);
+            if (idx >= uniqueDates.length - 1) idx = 0;
+
+            playInterval = setInterval(() => {
+                slider.value = idx;
+                renderData(idx);
+                idx++;
+                if (idx >= uniqueDates.length) stopPlay();
+            }, 350);
+        }
+    });
+
+    function stopPlay() {
+        isPlaying = false;
+        playBtn.innerText = '▶ Play';
+        clearInterval(playInterval);
+    }
+</script>
+</body>
+</html>
